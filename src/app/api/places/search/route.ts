@@ -27,6 +27,12 @@ export async function GET(request: NextRequest) {
       url += `&location=${lat},${lng}&radius=50000`;
     }
 
+    // e.g. "(regions)" for the location picker: cities and neighborhoods, no businesses.
+    const types = request.nextUrl.searchParams.get("types");
+    if (types) {
+      url += `&types=${encodeURIComponent(types)}`;
+    }
+
     const response = await fetch(url);
 
     const data = await response.json();

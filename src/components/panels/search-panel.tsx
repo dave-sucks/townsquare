@@ -25,12 +25,11 @@ import { Input } from "@/components/ui/input";
 import { HugeiconsIcon } from "@hugeicons/react";
 import {
   Location01Icon,
-  Bookmark01Icon,
   Fire02Icon,
   PinLocation03Icon,
 } from "@hugeicons/core-free-icons";
 import { SaveToListDropdown } from "@/components/shared/save-to-list-dropdown";
-import type { SaveToListDropdownHandle } from "@/components/shared/save-to-list-dropdown";
+import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 
 const RADIUS_LABELS = { "0.5": "0.5 mi", "1": "1 mi", "2": "2 mi", "5": "5 mi", "10": "10 mi" };
@@ -60,6 +59,21 @@ interface DbPlace {
   saveCount: number;
   trendingCount: number;
   topTags: Array<{ slug: string; displayName: string }>;
+  mySave?: { id: string; hasBeen: boolean; rating: number | null; emoji: string | null } | null;
+}
+
+/** A search result the person clicked: enough to open its panel and pin it on the map. */
+export interface SearchPickedPlace {
+  id?: string;
+  googlePlaceId: string;
+  name: string;
+  formattedAddress: string;
+  neighborhood: string | null;
+  lat: number;
+  lng: number;
+  primaryType: string | null;
+  priceLevel: string | null;
+  photoRefs: string[] | null;
 }
 
 interface TrendingResult {
@@ -67,6 +81,7 @@ interface TrendingResult {
   saveCount: number;
   trendingCount: number;
   place: {
+    id?: string;
     googlePlaceId: string;
     name: string;
     formattedAddress: string;
@@ -86,7 +101,7 @@ export interface SearchLocation {
 }
 
 interface SearchPanelProps {
-  onBack: () => void;
+  onOpenPlace: (place: SearchPickedPlace) => void;
   searchQuery: string;
   onSearchQueryChange?: (q: string) => void;
   searchLocation: SearchLocation | null;
@@ -121,8 +136,6 @@ const DEFAULT_CITIES = [
   { label: "San Francisco", lat: 37.7749, lng: -122.4194 },
 ];
 
-const EMPTY_PLACE = { googlePlaceId: "", name: "", formattedAddress: "", lat: 0, lng: 0 };
-
 function formatPriceLevel(level: string | null): string {
   const map: Record<string, string> = {
     PRICE_LEVEL_INEXPENSIVE: "$",
@@ -152,28 +165,34 @@ function tagsMatchQuery(tags: Array<{ slug: string; displayName: string }>, q: s
 // ── Shared place row ───────────────────────────────────────────────────────
 
 function PlaceRow({
-  name,
-  neighborhood,
-  formattedAddress,
-  priceLevel,
+  place,
   saveCount,
   trendingCount,
-  photoRefs,
-  onSave,
-  badge,
+  mySave,
+  onOpen,
 }: {
-  name: string;
-  neighborhood: string | null;
-  formattedAddress: string;
-  priceLevel: string | null;
+  place: SearchPickedPlace;
   saveCount: number;
   trendingCount: number;
-  photoRefs: string[] | null;
-  onSave: () => void;
-  badge?: React.ReactNode;
+  mySave?: DbPlace["mySave"];
+  onOpen: () => void;
 }) {
+  const { name, neighborhood, formattedAddress, priceLevel, photoRefs } = place;
   return (
-    <div className="flex items-center gap-2.5 px-3 py-2 hover:bg-accent group cursor-pointer">
+    <div
+      role="button"
+      tabIndex={0}
+      onClick={onOpen}
+      onKeyDown={(e) => {
+        if (e.target !== e.currentTarget) return;
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onOpen();
+        }
+      }}
+      className="flex items-center gap-2.5 px-3 py-2 hover:bg-accent group cursor-pointer"
+      data-testid={`search-result-${place.googlePlaceId}`}
+    >
       <div className="w-10 h-10 rounded-lg bg-muted shrink-0 overflow-hidden">
         {photoRefs?.[0] ? (
           <img
@@ -187,7 +206,7 @@ function PlaceRow({
           </div>
         )}
       </div>
-      <button className="flex-1 min-w-0 text-left" onClick={onSave}>
+      <div className="flex-1 min-w-0 text-left">
         <div className="flex items-center gap-1.5">
           <p className="font-medium text-sm truncate">{name}</p>
           {trendingCount > 0 && (
@@ -196,7 +215,6 @@ function PlaceRow({
               {trendingCount}
             </span>
           )}
-          {badge}
         </div>
         <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
           <span className="truncate">{neighborhood || formattedAddress.split(",")[0]}</span>
@@ -209,17 +227,32 @@ function PlaceRow({
           {saveCount > 0 && (
             <>
               <span>·</span>
-              <span className="shrink-0">{saveCount} saves</span>
+              <span className="shrink-0">{saveCount} save{saveCount !== 1 ? "s" : ""}</span>
             </>
           )}
         </div>
-      </button>
-      <button
-        onClick={onSave}
-        className="opacity-0 group-hover:opacity-100 transition-opacity shrink-0"
+      </div>
+      {/* The bookmark saves; it never opens the place. */}
+      <div
+        className={cn(
+          "shrink-0 transition-opacity",
+          !mySave && "md:opacity-0 md:group-hover:opacity-100 md:focus-within:opacity-100 md:has-[[aria-expanded=true]]:opacity-100"
+        )}
+        onClick={(e) => e.stopPropagation()}
       >
-        <HugeiconsIcon icon={Bookmark01Icon} className="h-4 w-4 text-muted-foreground" />
-      </button>
+        <SaveToListDropdown
+          place={place}
+          savedPlace={
+            mySave && place.id
+              ? { id: mySave.id, placeId: place.id, hasBeen: mySave.hasBeen, rating: mySave.rating }
+              : null
+          }
+          emoji={mySave?.emoji ?? null}
+          showLabel={false}
+          variant="ghost"
+          size="icon"
+        />
+      </div>
     </div>
   );
 }
@@ -251,7 +284,7 @@ function ResultSkeleton() {
 // ── Component ─────────────────────────────────────────────────────────────
 
 export function SearchPanel({
-  onBack,
+  onOpenPlace,
   searchQuery,
   onSearchQueryChange,
   searchLocation,
@@ -279,9 +312,6 @@ export function SearchPanel({
   const [trendingResults, setTrendingResults] = useState<TrendingResult[]>([]);
   const [isTrendingLoading, setIsTrendingLoading] = useState(false);
 
-  // Save-to-list
-  const [pendingSave, setPendingSave] = useState<typeof EMPTY_PLACE | null>(null);
-  const saveRef = useRef<SaveToListDropdownHandle>(null);
   const locationAnchorRef = useRef<HTMLDivElement>(null);
 
   const activeLat = searchLocation?.lat ?? userGpsLocation?.lat;
@@ -293,7 +323,7 @@ export function SearchPanel({
   const searchLocations = useCallback(async (q: string) => {
     if (!q.trim()) { setLocationSuggestions([]); return; }
     try {
-      const res = await fetch(`/api/places/search?q=${encodeURIComponent(q)}&types=(regions)`);
+      const res = await fetch(`/api/places/search?q=${encodeURIComponent(q)}&types=${encodeURIComponent("(regions)")}`);
       const data = await res.json();
       setLocationSuggestions(data.predictions || []);
     } catch {
@@ -357,50 +387,70 @@ export function SearchPanel({
   }, [searchQuery, searchPlaces]);
 
   // ── Location handlers ─────────────────────────────────────────────────
+  // Picking a location keeps the panel open: the results below re-run there.
+
+  const closeLocationPicker = () => {
+    setLocationOpen(false);
+    (document.activeElement as HTMLElement | null)?.blur?.();
+  };
 
   const handleSelectCurrentLocation = () => {
-    setLocationOpen(false);
+    closeLocationPicker();
     setLocationInput("");
     onLocationChange(null);
-    onBack();
   };
 
   const handleSelectDefaultCity = (city: typeof DEFAULT_CITIES[0]) => {
-    setLocationOpen(false);
+    closeLocationPicker();
     setLocationInput(city.label);
     onLocationChange(city);
-    onBack();
   };
 
   const handleSelectSuggestion = async (prediction: PlacePrediction) => {
     const label = prediction.structured_formatting.main_text;
-    setLocationOpen(false);
+    closeLocationPicker();
     setLocationInput(label);
-    onBack();
     try {
-      const res = await fetch(`/api/places/details?placeId=${prediction.place_id}`);
+      const res = await fetch(`/api/places/details?place_id=${encodeURIComponent(prediction.place_id)}`);
       const data = await res.json();
-      onLocationChange({ label, lat: data.lat ?? 0, lng: data.lng ?? 0 });
+      const lat = data.place?.lat;
+      const lng = data.place?.lng;
+      if (!res.ok || typeof lat !== "number" || typeof lng !== "number") throw new Error();
+      onLocationChange({ label, lat, lng });
     } catch {
-      onLocationChange({ label, lat: 0, lng: 0 });
+      setLocationInput(searchLocation?.label ?? "");
+      toast.error(`Couldn't find ${label}`);
     }
   };
 
-  // ── Save handlers ─────────────────────────────────────────────────────
+  // ── Opening a result ──────────────────────────────────────────────────
 
-  const handleDbSave = (place: DbPlace) => {
-    setPendingSave({ googlePlaceId: place.googlePlaceId, name: place.name, formattedAddress: place.formattedAddress, lat: place.lat, lng: place.lng });
-    setTimeout(() => saveRef.current?.triggerSave(), 50);
-  };
+  const [openingId, setOpeningId] = useState<string | null>(null);
 
-  const handleTrendingSave = (tr: TrendingResult) => {
-    setPendingSave({ googlePlaceId: tr.place.googlePlaceId, name: tr.place.name, formattedAddress: tr.place.formattedAddress, lat: tr.place.lat, lng: tr.place.lng });
-    setTimeout(() => saveRef.current?.triggerSave(), 50);
-  };
-
-  const handleGoogleSave = (prediction: PlacePrediction) => {
-    setPendingSave({ googlePlaceId: prediction.place_id, name: prediction.structured_formatting.main_text, formattedAddress: prediction.structured_formatting.secondary_text, lat: 0, lng: 0 });
-    setTimeout(() => saveRef.current?.triggerSave(), 50);
+  // A Google result has no coordinates yet; look them up, then open it.
+  const handleOpenGoogle = async (prediction: PlacePrediction) => {
+    if (openingId) return;
+    setOpeningId(prediction.place_id);
+    try {
+      const res = await fetch(`/api/places/details?place_id=${encodeURIComponent(prediction.place_id)}`);
+      const data = await res.json();
+      if (!res.ok || !data.place) throw new Error();
+      onOpenPlace({
+        googlePlaceId: data.place.googlePlaceId,
+        name: data.place.name,
+        formattedAddress: data.place.formattedAddress,
+        neighborhood: data.place.neighborhood ?? null,
+        lat: data.place.lat,
+        lng: data.place.lng,
+        primaryType: data.place.primaryType ?? null,
+        priceLevel: null,
+        photoRefs: data.place.photoRefs ?? null,
+      });
+    } catch {
+      toast.error(`Couldn't open ${prediction.structured_formatting.main_text}`);
+    } finally {
+      setOpeningId(null);
+    }
   };
 
   // ── Derived ───────────────────────────────────────────────────────────
@@ -530,14 +580,10 @@ export function SearchPanel({
                   trendingResults.map((tr) => (
                     <PlaceRow
                       key={tr.id}
-                      name={tr.place.name}
-                      neighborhood={tr.place.neighborhood}
-                      formattedAddress={tr.place.formattedAddress}
-                      priceLevel={tr.place.priceLevel}
+                      place={{ ...tr.place, primaryType: null }}
                       saveCount={tr.saveCount}
                       trendingCount={tr.trendingCount}
-                      photoRefs={tr.place.photoRefs}
-                      onSave={() => handleTrendingSave(tr)}
+                      onOpen={() => onOpenPlace({ ...tr.place, primaryType: null })}
                     />
                   ))
                 )}
@@ -599,14 +645,11 @@ export function SearchPanel({
                 {tagMatchedResults.map((place) => (
                   <PlaceRow
                     key={place.id}
-                    name={place.name}
-                    neighborhood={place.neighborhood}
-                    formattedAddress={place.formattedAddress}
-                    priceLevel={place.priceLevel}
+                    place={place}
                     saveCount={place.saveCount}
                     trendingCount={place.trendingCount}
-                    photoRefs={place.photoRefs}
-                    onSave={() => handleDbSave(place)}
+                    mySave={place.mySave}
+                    onOpen={() => onOpenPlace(place)}
                   />
                 ))}
               </div>
@@ -621,14 +664,11 @@ export function SearchPanel({
                 {nameMatchResults.map((place) => (
                   <PlaceRow
                     key={place.id}
-                    name={place.name}
-                    neighborhood={place.neighborhood}
-                    formattedAddress={place.formattedAddress}
-                    priceLevel={place.priceLevel}
+                    place={place}
                     saveCount={place.saveCount}
                     trendingCount={place.trendingCount}
-                    photoRefs={place.photoRefs}
-                    onSave={() => handleDbSave(place)}
+                    mySave={place.mySave}
+                    onOpen={() => onOpenPlace(place)}
                   />
                 ))}
               </div>
@@ -639,17 +679,43 @@ export function SearchPanel({
               <div>
                 <SectionHeader>New places</SectionHeader>
                 {filteredGoogle.map((result) => (
-                  <button
+                  <div
                     key={result.place_id}
-                    className="flex items-center gap-2 px-3 py-2 hover:bg-accent w-full text-left transition-colors"
-                    onClick={() => handleGoogleSave(result)}
+                    role="button"
+                    tabIndex={0}
+                    className={cn(
+                      "flex items-center gap-2 px-3 py-2 hover:bg-accent w-full text-left transition-colors cursor-pointer group",
+                      openingId === result.place_id && "opacity-60"
+                    )}
+                    onClick={() => handleOpenGoogle(result)}
+                    onKeyDown={(e) => {
+                      if (e.target !== e.currentTarget) return;
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        handleOpenGoogle(result);
+                      }
+                    }}
+                    data-testid={`search-result-${result.place_id}`}
                   >
                     <div className="flex-1 min-w-0">
                       <p className="font-medium text-sm truncate">{result.structured_formatting.main_text}</p>
                       <p className="text-xs text-muted-foreground truncate">{result.structured_formatting.secondary_text}</p>
                     </div>
-                    <HugeiconsIcon icon={Bookmark01Icon} className="h-4 w-4 text-muted-foreground shrink-0" />
-                  </button>
+                    <div className="shrink-0" onClick={(e) => e.stopPropagation()}>
+                      <SaveToListDropdown
+                        place={{
+                          googlePlaceId: result.place_id,
+                          name: result.structured_formatting.main_text,
+                          formattedAddress: result.structured_formatting.secondary_text,
+                          lat: 0,
+                          lng: 0,
+                        }}
+                        showLabel={false}
+                        variant="ghost"
+                        size="icon"
+                      />
+                    </div>
+                  </div>
                 ))}
               </div>
             )}
@@ -662,10 +728,6 @@ export function SearchPanel({
             )}
           </>
         )}
-      </div>
-
-      <div className="hidden">
-        <SaveToListDropdown ref={saveRef} place={pendingSave || EMPTY_PLACE} onSaveSuccess={() => setPendingSave(null)} />
       </div>
     </div>
   );
