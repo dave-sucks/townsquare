@@ -109,6 +109,8 @@ interface ExploreSidebarProps extends Partial<SidebarInjectedProps> {
   onRadiusChange?: (r: number) => void;
   userGpsLocation?: { lat: number; lng: number } | null;
   onOpenSearchPlace?: (place: SearchPickedPlace) => void;
+  locationPickerOpen?: boolean;
+  onLocationPickerOpenChange?: (open: boolean) => void;
 }
 
 export function ExploreSidebar({
@@ -138,6 +140,8 @@ export function ExploreSidebar({
   onRadiusChange,
   userGpsLocation,
   onOpenSearchPlace,
+  locationPickerOpen = false,
+  onLocationPickerOpenChange,
 }: ExploreSidebarProps) {
   // Tags data for active-filter chip labels
   const { data: tagsData } = useQuery<{ categories: TagCategory[] }>({
@@ -187,6 +191,8 @@ export function ExploreSidebar({
         radius={radius}
         onRadiusChange={onRadiusChange ?? (() => {})}
         userGpsLocation={userGpsLocation ?? null}
+        locationPickerOpen={locationPickerOpen}
+        onLocationPickerOpenChange={onLocationPickerOpenChange ?? (() => {})}
       />
     );
   }

@@ -88,6 +88,7 @@ export function ExplorePage({ user }: { user: UserData }) {
   // Search state — lives here so SearchBar can reflect current state when panel is closed
   const [searchQuery, setSearchQuery] = useState("");
   const [searchLocation, setSearchLocation] = useState<SearchLocation | null>(null);
+  const [locationPickerOpen, setLocationPickerOpen] = useState(false);
 
   // The location used for API queries: custom takes precedence over GPS
   const activeLocation = searchLocation ?? gpsLocation;
@@ -251,6 +252,7 @@ export function ExplorePage({ user }: { user: UserData }) {
       return;
     }
     // Back from a place opened from search returns to the results.
+    if (view !== "search") setLocationPickerOpen(false);
     const backToResults =
       view === "list" &&
       currentView === "detail" &&
@@ -295,6 +297,8 @@ export function ExplorePage({ user }: { user: UserData }) {
       onRadiusChange={handleRadiusChange}
       userGpsLocation={gpsLocation}
       onOpenSearchPlace={handleOpenSearchPlace}
+      locationPickerOpen={locationPickerOpen}
+      onLocationPickerOpenChange={setLocationPickerOpen}
     />
   );
 
@@ -308,12 +312,17 @@ export function ExplorePage({ user }: { user: UserData }) {
       searchQuery={searchQuery}
       onSearchQueryChange={(q) => {
         setSearchQuery(q);
+        setLocationPickerOpen(false);
         if (q && currentView !== "search") handleNavigate("search");
       }}
       locationLabel={locationLabel}
       isCustomLocation={isCustomLocation}
       onOpenSearch={() => handleNavigate("search")}
-      onOpenLocation={() => handleNavigate("search")}
+      onOpenLocation={() => {
+        const opening = !(currentView === "search" && locationPickerOpen);
+        handleNavigate("search");
+        setLocationPickerOpen(opening);
+      }}
       onOverlayClick={currentView === "search" ? () => handleNavigate("list") : undefined}
       onClearSearch={() => setSearchQuery("")}
       onClearLocation={() => setSearchLocation(null)}

@@ -10,23 +10,14 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import {
-  Popover,
-  PopoverContent,
-} from "@/components/ui/popover";
-import {
-  Command,
-  CommandEmpty,
-  CommandGroup,
-  CommandItem,
-  CommandList,
-} from "@/components/ui/command";
 import { Input } from "@/components/ui/input";
 import { HugeiconsIcon } from "@hugeicons/react";
 import {
   Location01Icon,
   Fire02Icon,
   PinLocation03Icon,
+  Tick02Icon,
+  ArrowDown01Icon,
 } from "@hugeicons/core-free-icons";
 import { SaveToListDropdown } from "@/components/shared/save-to-list-dropdown";
 import { toast } from "sonner";
@@ -109,6 +100,9 @@ interface SearchPanelProps {
   radius: number;
   onRadiusChange: (r: number) => void;
   userGpsLocation: { lat: number; lng: number } | null;
+  /** The location picker takes over the panel while open (opened from the search bar's chip). */
+  locationPickerOpen: boolean;
+  onLocationPickerOpenChange: (open: boolean) => void;
 }
 
 // ── Constants ─────────────────────────────────────────────────────────────
@@ -257,6 +251,37 @@ function PlaceRow({
   );
 }
 
+function LocationOption({
+  icon,
+  iconClassName,
+  label,
+  sublabel,
+  active = false,
+  onSelect,
+}: {
+  icon: typeof Location01Icon;
+  iconClassName?: string;
+  label: string;
+  sublabel?: string;
+  active?: boolean;
+  onSelect: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onSelect}
+      className="flex items-center gap-2.5 w-full px-3 py-2 text-left text-sm hover:bg-accent transition-colors"
+    >
+      <HugeiconsIcon icon={icon} className={cn("h-4 w-4 shrink-0 text-muted-foreground", iconClassName)} />
+      <span className="flex-1 min-w-0">
+        <span className={cn("block truncate", active && "font-semibold")}>{label}</span>
+        {sublabel && <span className="block truncate text-xs text-muted-foreground">{sublabel}</span>}
+      </span>
+      {active && <HugeiconsIcon icon={Tick02Icon} className="h-4 w-4 shrink-0" />}
+    </button>
+  );
+}
+
 function SectionHeader({ children }: { children: React.ReactNode }) {
   return (
     <p className="px-3 pt-3 pb-1.5 text-[11px] font-semibold text-muted-foreground uppercase tracking-wide">
@@ -292,16 +317,23 @@ export function SearchPanel({
   radius,
   onRadiusChange,
   userGpsLocation,
+  locationPickerOpen: locationOpen,
+  onLocationPickerOpenChange: setLocationOpen,
 }: SearchPanelProps) {
-  // Location combobox state
-  const [locationOpen, setLocationOpen] = useState(false);
-  const [locationInput, setLocationInput] = useState(searchLocation?.label ?? "");
+  // Location picker state
+  const [locationInput, setLocationInput] = useState("");
   const [locationSuggestions, setLocationSuggestions] = useState<PlacePrediction[]>([]);
+  const locationInputRef = useRef<HTMLInputElement>(null);
 
-  // Sync input when location changes externally (e.g., cleared from SearchBar badge)
+  // Each time the picker opens it starts empty, with the cursor in it.
   useEffect(() => {
-    setLocationInput(searchLocation?.label ?? "");
-  }, [searchLocation]);
+    if (!locationOpen) return;
+    setLocationInput("");
+    setLocationSuggestions([]);
+    locationInputRef.current?.focus();
+  }, [locationOpen]);
+
+  const locationName = searchLocation?.label ?? "you";
 
   // Place search results
   const [dbResults, setDbResults] = useState<DbPlace[]>([]);
@@ -312,7 +344,6 @@ export function SearchPanel({
   const [trendingResults, setTrendingResults] = useState<TrendingResult[]>([]);
   const [isTrendingLoading, setIsTrendingLoading] = useState(false);
 
-  const locationAnchorRef = useRef<HTMLDivElement>(null);
 
   const activeLat = searchLocation?.lat ?? userGpsLocation?.lat;
   const activeLng = searchLocation?.lng ?? userGpsLocation?.lng;
@@ -389,27 +420,19 @@ export function SearchPanel({
   // ── Location handlers ─────────────────────────────────────────────────
   // Picking a location keeps the panel open: the results below re-run there.
 
-  const closeLocationPicker = () => {
-    setLocationOpen(false);
-    (document.activeElement as HTMLElement | null)?.blur?.();
-  };
-
   const handleSelectCurrentLocation = () => {
-    closeLocationPicker();
-    setLocationInput("");
+    setLocationOpen(false);
     onLocationChange(null);
   };
 
   const handleSelectDefaultCity = (city: typeof DEFAULT_CITIES[0]) => {
-    closeLocationPicker();
-    setLocationInput(city.label);
+    setLocationOpen(false);
     onLocationChange(city);
   };
 
   const handleSelectSuggestion = async (prediction: PlacePrediction) => {
     const label = prediction.structured_formatting.main_text;
-    closeLocationPicker();
-    setLocationInput(label);
+    setLocationOpen(false);
     try {
       const res = await fetch(`/api/places/details?place_id=${encodeURIComponent(prediction.place_id)}`);
       const data = await res.json();
@@ -418,7 +441,6 @@ export function SearchPanel({
       if (!res.ok || typeof lat !== "number" || typeof lng !== "number") throw new Error();
       onLocationChange({ label, lat, lng });
     } catch {
-      setLocationInput(searchLocation?.label ?? "");
       toast.error(`Couldn't find ${label}`);
     }
   };
@@ -487,80 +509,86 @@ export function SearchPanel({
   return (
     <div className="h-full flex flex-col bg-background" data-testid="search-panel">
 
-      {/* ── Location Combobox + Radius ────────────────────────────────── */}
-      <div className="px-3 py-2 border-b shrink-0">
-        <Popover
-          open={locationOpen}
-          onOpenChange={(open) => { if (!open) setLocationOpen(false); }}
-        >
-          <ButtonGroup ref={locationAnchorRef} className="w-full">
-            <Input
-              value={locationInput}
-              onChange={(e) => setLocationInput(e.target.value)}
-              onFocus={() => setLocationOpen(true)}
-              placeholder="Current location"
-              className="h-9 flex-1 min-w-0"
-              data-testid="location-input"
+      {/* ── Location picker: takes over the panel while open ──────────── */}
+      {locationOpen && (
+        <div className="flex-1 min-h-0 flex flex-col" data-testid="location-picker">
+          <div className="px-3 py-2 border-b shrink-0">
+            <ButtonGroup className="w-full">
+              <Input
+                ref={locationInputRef}
+                value={locationInput}
+                onChange={(e) => setLocationInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") setLocationOpen(false);
+                }}
+                placeholder="Search cities and neighborhoods…"
+                className="h-9 flex-1 min-w-0"
+                data-testid="location-input"
+              />
+              <Select
+                value={String(radius)}
+                onValueChange={(v) => v && onRadiusChange(Number(v))}
+                items={RADIUS_LABELS}
+              >
+                <SelectTrigger className="w-24" data-testid="radius-select">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent align="end">
+                  <SelectItem value="0.5">0.5 mi</SelectItem>
+                  <SelectItem value="1">1 mi</SelectItem>
+                  <SelectItem value="2">2 mi</SelectItem>
+                  <SelectItem value="5">5 mi</SelectItem>
+                  <SelectItem value="10">10 mi</SelectItem>
+                </SelectContent>
+              </Select>
+            </ButtonGroup>
+          </div>
+          <div className="flex-1 overflow-y-auto py-1">
+            <LocationOption
+              icon={PinLocation03Icon}
+              iconClassName="text-blue-500"
+              label="Current location"
+              active={!searchLocation}
+              onSelect={handleSelectCurrentLocation}
             />
-            <Select
-              value={String(radius)}
-              onValueChange={(v) => v && onRadiusChange(Number(v))}
-              items={RADIUS_LABELS}
-            >
-              <SelectTrigger className="w-24" data-testid="radius-select">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent align="end">
-                <SelectItem value="0.5">0.5 mi</SelectItem>
-                <SelectItem value="1">1 mi</SelectItem>
-                <SelectItem value="2">2 mi</SelectItem>
-                <SelectItem value="5">5 mi</SelectItem>
-                <SelectItem value="10">10 mi</SelectItem>
-              </SelectContent>
-            </Select>
-          </ButtonGroup>
-
-          <PopoverContent
-            className="p-0 w-72"
-            align="start"
-            anchor={locationAnchorRef}
-            initialFocus={false}
-          >
-            <Command shouldFilter={false}>
-              <CommandList>
-                <CommandEmpty>No results found.</CommandEmpty>
-                <CommandGroup>
-                  <CommandItem value="current-location" onSelect={handleSelectCurrentLocation}>
-                    <HugeiconsIcon icon={PinLocation03Icon} className="text-blue-500" />
-                    Current Location
-                  </CommandItem>
-                  {locationInput.trim() ? (
-                    locationSuggestions.slice(0, 5).map((s) => (
-                      <CommandItem key={s.place_id} value={s.place_id} onSelect={() => handleSelectSuggestion(s)}>
-                        <HugeiconsIcon icon={Location01Icon} />
-                        <div className="flex flex-col min-w-0">
-                          <span className="truncate">{s.structured_formatting.main_text}</span>
-                          <span className="text-xs text-muted-foreground truncate">{s.structured_formatting.secondary_text}</span>
-                        </div>
-                      </CommandItem>
-                    ))
-                  ) : (
-                    DEFAULT_CITIES.map((city) => (
-                      <CommandItem key={city.label} value={city.label} onSelect={() => handleSelectDefaultCity(city)}>
-                        <HugeiconsIcon icon={Location01Icon} />
-                        {city.label}
-                      </CommandItem>
-                    ))
-                  )}
-                </CommandGroup>
-              </CommandList>
-            </Command>
-          </PopoverContent>
-        </Popover>
-      </div>
+            {locationInput.trim() ? (
+              locationSuggestions.slice(0, 6).map((s) => (
+                <LocationOption
+                  key={s.place_id}
+                  icon={Location01Icon}
+                  label={s.structured_formatting.main_text}
+                  sublabel={s.structured_formatting.secondary_text}
+                  onSelect={() => handleSelectSuggestion(s)}
+                />
+              ))
+            ) : (
+              <>
+                {searchLocation && !DEFAULT_CITIES.some((c) => c.label === searchLocation.label) && (
+                  <LocationOption
+                    icon={Location01Icon}
+                    label={searchLocation.label}
+                    active
+                    onSelect={() => setLocationOpen(false)}
+                  />
+                )}
+                <SectionHeader>Popular cities</SectionHeader>
+                {DEFAULT_CITIES.map((city) => (
+                  <LocationOption
+                    key={city.label}
+                    icon={Location01Icon}
+                    label={city.label}
+                    active={searchLocation?.label === city.label}
+                    onSelect={() => handleSelectDefaultCity(city)}
+                  />
+                ))}
+              </>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* ── Scrollable content ──────────────────────────────────────────── */}
-      <div className="flex-1 overflow-y-auto">
+      <div className={cn("flex-1 overflow-y-auto", locationOpen && "hidden")}>
 
         {/* ── EMPTY STATE ─────────────────────────────────────────────── */}
         {!hasQuery && (
@@ -571,7 +599,16 @@ export function SearchPanel({
                 <SectionHeader>
                   <span className="inline-flex items-center gap-1">
                     <HugeiconsIcon icon={Fire02Icon} className="h-3 w-3 text-orange-500 inline" />
-                    Trending nearby
+                    Trending near
+                    <button
+                      type="button"
+                      onClick={() => setLocationOpen(true)}
+                      className="inline-flex items-center gap-0.5 uppercase font-semibold text-foreground underline decoration-dotted underline-offset-2 hover:decoration-solid"
+                      data-testid="trending-location"
+                    >
+                      {locationName}
+                      <HugeiconsIcon icon={ArrowDown01Icon} className="h-3 w-3" />
+                    </button>
                   </span>
                 </SectionHeader>
                 {isTrendingLoading ? (
