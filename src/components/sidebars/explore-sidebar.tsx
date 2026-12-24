@@ -11,7 +11,7 @@ import { SlidersHorizontalIcon, Cancel01Icon } from "@hugeicons/core-free-icons"
 import { cn } from "@/lib/utils";
 import { Skeleton } from "@/components/ui/skeleton";
 import { apiRequest } from "@/lib/query-client";
-import { SearchPanel, type SearchLocation } from "@/components/panels/search-panel";
+import { SearchPanel, type SearchLocation, type SearchPickedPlace } from "@/components/panels/search-panel";
 import { FiltersPanel } from "@/components/panels/filters-panel";
 
 interface Place {
@@ -108,6 +108,9 @@ interface ExploreSidebarProps extends Partial<SidebarInjectedProps> {
   radius?: number;
   onRadiusChange?: (r: number) => void;
   userGpsLocation?: { lat: number; lng: number } | null;
+  onOpenSearchPlace?: (place: SearchPickedPlace) => void;
+  locationPickerOpen?: boolean;
+  onLocationPickerOpenChange?: (open: boolean) => void;
 }
 
 export function ExploreSidebar({
@@ -136,6 +139,9 @@ export function ExploreSidebar({
   radius = 1,
   onRadiusChange,
   userGpsLocation,
+  onOpenSearchPlace,
+  locationPickerOpen = false,
+  onLocationPickerOpenChange,
 }: ExploreSidebarProps) {
   // Tags data for active-filter chip labels
   const { data: tagsData } = useQuery<{ categories: TagCategory[] }>({
@@ -177,7 +183,7 @@ export function ExploreSidebar({
   if (currentView === "search") {
     return (
       <SearchPanel
-        onBack={() => onNavigate("list")}
+        onOpenPlace={onOpenSearchPlace ?? (() => {})}
         searchQuery={searchQuery}
         onSearchQueryChange={onSearchQueryChange}
         searchLocation={searchLocation ?? null}
@@ -185,6 +191,8 @@ export function ExploreSidebar({
         radius={radius}
         onRadiusChange={onRadiusChange ?? (() => {})}
         userGpsLocation={userGpsLocation ?? null}
+        locationPickerOpen={locationPickerOpen}
+        onLocationPickerOpenChange={onLocationPickerOpenChange ?? (() => {})}
       />
     );
   }

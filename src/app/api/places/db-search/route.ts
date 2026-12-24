@@ -40,6 +40,11 @@ export async function GET(request: NextRequest) {
           orderBy: { tag: { sortOrder: "asc" } },
         },
         _count: { select: { savedPlaces: true } },
+        savedPlaces: {
+          where: { userId: user.id },
+          select: { id: true, hasBeen: true, rating: true, emoji: true },
+          take: 1,
+        },
       },
       take: 8,
       orderBy: { savedPlaces: { _count: "desc" } },
@@ -72,6 +77,7 @@ export async function GET(request: NextRequest) {
         photoRefs: p.photoRefs,
         saveCount: p._count.savedPlaces,
         trendingCount: trendingMap.get(p.id) || 0,
+        mySave: p.savedPlaces[0] ?? null,
         topTags: p.placeTags.map((pt) => ({
           slug: pt.tag.slug,
           displayName: pt.tag.displayName,
