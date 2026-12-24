@@ -530,7 +530,7 @@ export function SearchPanel({
                 onValueChange={(v) => v && onRadiusChange(Number(v))}
                 items={RADIUS_LABELS}
               >
-                <SelectTrigger className="w-24" data-testid="radius-select">
+                <SelectTrigger className="w-24 data-[size=default]:h-9" data-testid="radius-select">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent align="end">
