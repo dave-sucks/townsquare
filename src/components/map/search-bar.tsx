@@ -17,6 +17,8 @@ interface SearchBarProps {
   onSearchQueryChange?: (q: string) => void;
   onOpen?: () => void;
   onClose?: () => void;
+  /** The location chip: opens the location picker. */
+  onOpenLocation?: () => void;
   locationLabel?: string;
   isCustomLocation?: boolean;
   onClearLocation?: () => void;
@@ -30,6 +32,7 @@ export function SearchBar({
   onSearchQueryChange,
   onOpen,
   onClose,
+  onOpenLocation,
   locationLabel = "Nearby",
   isCustomLocation = false,
   onClearLocation: _onClearLocation,
@@ -41,7 +44,7 @@ export function SearchBar({
     ? locationLabel.length > MAX_LABEL
       ? locationLabel.slice(0, MAX_LABEL) + "…"
       : locationLabel
-    : "Nearby";
+    : "Near you";
 
   return (
     <div className={cn(className)}>
@@ -55,12 +58,27 @@ export function SearchBar({
           value={searchQuery}
           onChange={(e) => onSearchQueryChange?.(e.target.value)}
           onFocus={() => onOpen?.()}
-          placeholder="Search places…"
+          placeholder="Search restaurants and bars"
         />
 
         <InputGroupAddon align="inline-end">
-          {isSearchOpen ? (
-            /* X button to close the search panel */
+          {/* Where the search looks. Always here, so it's never a mystery; click to change. */}
+          <button
+            type="button"
+            onClick={() => (onOpenLocation ?? onOpen)?.()}
+            aria-label={`Searching ${isCustomLocation ? `near ${locationLabel}` : "near you"}. Change location`}
+            data-testid="search-location-chip"
+            className={cn(
+              "flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-xs font-medium transition-colors",
+              isCustomLocation
+                ? "bg-foreground text-background hover:bg-foreground/85"
+                : "bg-blue-100 text-blue-600 dark:bg-blue-950/50 dark:text-blue-400 hover:bg-blue-200 dark:hover:bg-blue-950/70"
+            )}
+          >
+            <HugeiconsIcon icon={PinLocation03Icon} className="size-3 shrink-0" />
+            <span>{displayLabel}</span>
+          </button>
+          {isSearchOpen && (
             <InputGroupButton
               size="icon-xs"
               variant="ghost"
@@ -69,27 +87,6 @@ export function SearchBar({
             >
               <HugeiconsIcon icon={Cancel01Icon} className="size-3.5 text-muted-foreground" />
             </InputGroupButton>
-          ) : (
-            /* Location badge — no X, just icon + label */
-            <button
-              type="button"
-              onClick={() => onOpen?.()}
-              className={cn(
-                "flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-xs font-medium transition-colors",
-                isCustomLocation
-                  ? "bg-muted text-muted-foreground hover:bg-muted/80"
-                  : "bg-blue-100 text-blue-600 dark:bg-blue-950/50 dark:text-blue-400 hover:bg-blue-200 dark:hover:bg-blue-950/70"
-              )}
-            >
-              <HugeiconsIcon
-                icon={PinLocation03Icon}
-                className={cn(
-                  "size-3 shrink-0",
-                  isCustomLocation ? "text-muted-foreground" : "text-blue-500"
-                )}
-              />
-              <span>{displayLabel}</span>
-            </button>
           )}
         </InputGroupAddon>
       </InputGroup>

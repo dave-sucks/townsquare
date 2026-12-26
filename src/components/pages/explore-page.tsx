@@ -8,7 +8,7 @@ import {
   type ExploreView,
   type CollectionTab,
 } from "@/components/sidebars/explore-sidebar";
-import type { SearchLocation } from "@/components/panels/search-panel";
+import type { SearchLocation, SearchPickedPlace } from "@/components/panels/search-panel";
 import { apiRequest } from "@/lib/query-client";
 import { useUserLocation } from "@/hooks/use-user-location";
 import { useMapSettings } from "@/hooks/use-map-settings";
@@ -88,6 +88,7 @@ export function ExplorePage({ user }: { user: UserData }) {
   // Search state — lives here so SearchBar can reflect current state when panel is closed
   const [searchQuery, setSearchQuery] = useState("");
   const [searchLocation, setSearchLocation] = useState<SearchLocation | null>(null);
+  const [locationPickerOpen, setLocationPickerOpen] = useState(false);
 
   // The location used for API queries: custom takes precedence over GPS
   const activeLocation = searchLocation ?? gpsLocation;
@@ -117,15 +118,12 @@ export function ExplorePage({ user }: { user: UserData }) {
     if (activeLocation) {
       params.set("lat", String(activeLocation.lat));
       params.set("lng", String(activeLocation.lng));
-      // Radius only applies to GPS (not a custom geocoded point)
-      if (!searchLocation) {
-        params.set("radius", String(currentRadius));
-      }
+      params.set("radius", String(currentRadius));
     }
     for (const tag of activeFilters.tags) params.append("tag", tag);
     if (activeFilters.price) params.set("price", activeFilters.price);
     return params.toString();
-  }, [activeTab, activeLocation, searchLocation, currentRadius, activeFilters]);
+  }, [activeTab, activeLocation, currentRadius, activeFilters]);
 
   const {
     data: infiniteData,
@@ -180,11 +178,26 @@ export function ExplorePage({ user }: { user: UserData }) {
     [infiniteData]
   );
 
-  const places = rawPlaces;
+  // A place opened from search joins the list and the map, so its panel has
+  // something to show and the map has a pin to move to.
+  const [pickedPlace, setPickedPlace] = useState<SavedPlace | null>(null);
+
+  const places = useMemo(
+    () =>
+      pickedPlace
+        ? [
+            pickedPlace,
+            ...rawPlaces.filter(
+              (p) => p.place.googlePlaceId !== pickedPlace.place.googlePlaceId
+            ),
+          ]
+        : rawPlaces,
+    [pickedPlace, rawPlaces]
+  );
   const mapPlaces =
     activeTab === "following"
-      ? rawPlaces
-      : rawPlaces.map(({ savedBy: _savedBy, ...rest }) => rest);
+      ? places
+      : places.map(({ savedBy: _savedBy, ...rest }) => rest);
 
   // Toggle tab: clicking the active tab deselects it (back to nearby)
   const handleTabChange = useCallback((tabId: string) => {
@@ -201,15 +214,60 @@ export function ExplorePage({ user }: { user: UserData }) {
     setViewingPlaceId(savedPlaceId);
   }, []);
 
+  const handleOpenSearchPlace = useCallback((p: SearchPickedPlace) => {
+    const id = `search-${p.googlePlaceId}`;
+    setPickedPlace({
+      id,
+      userId: null,
+      placeId: p.id ?? "",
+      hasBeen: false,
+      rating: null,
+      visitedAt: null,
+      createdAt: new Date().toISOString(),
+      place: {
+        id: p.id ?? "",
+        googlePlaceId: p.googlePlaceId,
+        name: p.name,
+        formattedAddress: p.formattedAddress,
+        lat: p.lat,
+        lng: p.lng,
+        primaryType: p.primaryType,
+        types: null,
+        priceLevel: p.priceLevel,
+        photoRefs: p.photoRefs,
+        neighborhood: p.neighborhood,
+        locality: null,
+      },
+    });
+    setSelectedPlaceId(id);
+    setViewingPlaceId(id);
+    setCurrentView("detail");
+  }, []);
+
   const handleNavigate = useCallback((view: ExploreView, placeId?: string | null) => {
-    setCurrentView(view);
     if (view === "detail" && placeId) {
+      setCurrentView(view);
       setViewingPlaceId(placeId);
       setSelectedPlaceId(placeId);
-    } else if (view === "list") {
-      setViewingPlaceId(null);
+      return;
     }
-  }, []);
+    // Back from a place opened from search returns to the results.
+    if (view !== "search") setLocationPickerOpen(false);
+    const backToResults =
+      view === "list" &&
+      currentView === "detail" &&
+      !!pickedPlace &&
+      viewingPlaceId === pickedPlace.id &&
+      !!searchQuery.trim();
+    setCurrentView(backToResults ? "search" : view);
+    if (view === "list") {
+      setViewingPlaceId(null);
+      if (pickedPlace && viewingPlaceId === pickedPlace.id) {
+        setPickedPlace(null);
+        setSelectedPlaceId(null);
+      }
+    }
+  }, [currentView, pickedPlace, viewingPlaceId, searchQuery]);
 
   const locationLabel = searchLocation?.label ?? "Nearby";
   const isCustomLocation = !!searchLocation;
@@ -238,6 +296,9 @@ export function ExplorePage({ user }: { user: UserData }) {
       radius={currentRadius}
       onRadiusChange={handleRadiusChange}
       userGpsLocation={gpsLocation}
+      onOpenSearchPlace={handleOpenSearchPlace}
+      locationPickerOpen={locationPickerOpen}
+      onLocationPickerOpenChange={setLocationPickerOpen}
     />
   );
 
@@ -251,12 +312,17 @@ export function ExplorePage({ user }: { user: UserData }) {
       searchQuery={searchQuery}
       onSearchQueryChange={(q) => {
         setSearchQuery(q);
+        setLocationPickerOpen(false);
         if (q && currentView !== "search") handleNavigate("search");
       }}
       locationLabel={locationLabel}
       isCustomLocation={isCustomLocation}
       onOpenSearch={() => handleNavigate("search")}
-      onOpenLocation={() => handleNavigate("search")}
+      onOpenLocation={() => {
+        const opening = !(currentView === "search" && locationPickerOpen);
+        handleNavigate("search");
+        setLocationPickerOpen(opening);
+      }}
       onOverlayClick={currentView === "search" ? () => handleNavigate("list") : undefined}
       onClearSearch={() => setSearchQuery("")}
       onClearLocation={() => setSearchLocation(null)}
